@@ -1,0 +1,23 @@
+name: Validate safe remote CDP errors
+
+on:
+  push:
+    branches: ['verify/private-remote-errors']
+
+permissions:
+  contents: read
+
+jobs:
+  stagehand:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runtime/stagehand
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: runtime/stagehand/go.mod
+          cache-dependency-path: runtime/stagehand/go.sum
+      - run: go test -mod=readonly ./...
+      - run: go build -mod=readonly ./...
