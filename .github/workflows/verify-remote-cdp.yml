@@ -1,0 +1,59 @@
+name: Verify explicit remote CDP
+
+on:
+  push:
+    branches:
+      - verify/cloudbrowser-remote-endpoint
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: c0a526223a856b6163ade6972a4f41923c15770d
+          path: basis
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runtime/stagehand/go.mod
+          cache-dependency-path: runtime/stagehand/go.sum
+      - name: Check explicit CDP requests on the original and patched runtimes
+        run: |
+          proof=internal/browser/remote_cdp_endpoint_test.go
+          cp "runtime/stagehand/$proof" "basis/runtime/stagehand/$proof"
+          cd basis/runtime/stagehand
+          if go test ./internal/browser -run '^TestRemoteCDPEndpointRequest$' -count=1 -v > "$RUNNER_TEMP/baseline.log" 2>&1; then
+            cat "$RUNNER_TEMP/baseline.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/baseline.log"
+          grep -F 'FAIL: TestRemoteCDPEndpointRequest/direct_WebSocket' "$RUNNER_TEMP/baseline.log"
+          grep -F 'FAIL: TestRemoteCDPEndpointRequest/query-only_WebSocket' "$RUNNER_TEMP/baseline.log"
+          cd "$GITHUB_WORKSPACE/runtime/stagehand"
+          go test ./internal/browser -run '^TestRemoteCDPEndpointRequest$' -count=1 -v
+      - name: Build both stages for the hosted browser smoke run
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+          GOARCH: arm64
+        run: |
+          mkdir -p "$RUNNER_TEMP/basis-build" "$RUNNER_TEMP/patched-build"
+          (cd basis/runtime/stagehand && go build -trimpath -ldflags '-s -w' -o "$RUNNER_TEMP/basis-build/stagehand-basis" ./cmd/stagehand)
+          (cd runtime/stagehand && go build -trimpath -ldflags '-s -w' -o "$RUNNER_TEMP/patched-build/stagehand-patch" ./cmd/stagehand)
+          (cd "$RUNNER_TEMP/basis-build" && sha256sum stagehand-basis > SHA256SUMS)
+          (cd "$RUNNER_TEMP/patched-build" && sha256sum stagehand-patch > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stagehand-basis
+          path: ${{ runner.temp }}/basis-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stagehand-patch
+          path: ${{ runner.temp }}/patched-build
+      - run: go test ./...
+        working-directory: runtime/stagehand
